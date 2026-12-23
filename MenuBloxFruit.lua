@@ -110,8 +110,8 @@ HubTitle.TextXAlignment = Enum.TextXAlignment.Left
 HubTitle.Parent = HubHeader
 
 local HubHideButton = Instance.new("TextButton")
-HubHideButton.Size = UDim2.new(0, 54, 0, 26)
-HubHideButton.Position = UDim2.new(1, -64, 0.5, -13)
+HubHideButton.Size = UDim2.new(0, 48, 0, 26)
+HubHideButton.Position = UDim2.new(1, -104, 0.5, -13)
 HubHideButton.BackgroundColor3 = Color3.fromRGB(117, 49, 83)
 HubHideButton.Text = "ẨN"
 HubHideButton.TextColor3 = Color3.fromRGB(255, 245, 250)
@@ -120,6 +120,21 @@ HubHideButton.TextSize = 11
 HubHideButton.AutoButtonColor = true
 HubHideButton.Parent = HubHeader
 Instance.new("UICorner", HubHideButton).CornerRadius = UDim.new(0, 7)
+
+local HubDeleteButton = Instance.new("TextButton")
+HubDeleteButton.Name = "DeleteHubButton"
+HubDeleteButton.Size = UDim2.new(0, 44, 0, 26)
+HubDeleteButton.Position = UDim2.new(1, -52, 0.5, -13)
+HubDeleteButton.BackgroundColor3 = Color3.fromRGB(190, 54, 75)
+HubDeleteButton.Text = "XÓA"
+HubDeleteButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+HubDeleteButton.Font = Enum.Font.GothamBold
+HubDeleteButton.TextSize = 10
+HubDeleteButton.Parent = HubHeader
+Instance.new("UICorner", HubDeleteButton).CornerRadius = UDim.new(0, 7)
+HubDeleteButton.MouseButton1Click:Connect(function()
+    if HubGui and HubGui.Parent then HubGui:Destroy() end
+end)
 
 local Sidebar = Instance.new("Frame")
 Sidebar.Name = "LeftNavigation"
@@ -164,11 +179,11 @@ SakuraBackground.Parent = PageHost
 
 local HubPages = {}
 local pageNames = {
+    {Key = "Farm", Label = "🌾  Farm"},
     {Key = "PVP", Label = "⚔  PvP"},
     {Key = "Sea", Label = "🌊  Săn biển"},
     {Key = "Visual", Label = "🌸  Visual"},
-    {Key = "Farm", Label = "🌾  Farm"},
-    {Key = "Misc", Label = "⚙  Misc"},
+    {Key = "Misc", Label = "⚙  Boost / Misc"},
 }
 
 for index, info in ipairs(pageNames) do
@@ -2435,7 +2450,8 @@ local function isAnyAutoFlyOrPickupEnabled()
 end
 
 local function shouldNoclipBeActive()
-	return Config.BoatAndCharNoclip or IsFlyingActive or isAnyAutoFlyOrPickupEnabled()
+    -- Noclip is opt-in only. Auto-pickup/auto-fly must not silently disable collisions.
+    return Config.BoatAndCharNoclip
 end
 
 local function setCharNoclip(enabled)
@@ -2454,8 +2470,6 @@ local function setCharNoclip(enabled)
 				if orig ~= nil then
 					part.CanCollide = orig
 					part:SetAttribute("OrigCanCollide", nil)
-				elseif part.Name ~= "HumanoidRootPart" then
-					part.CanCollide = true
 				end
 			end
 		end
@@ -3825,8 +3839,8 @@ local Config = {
     FlySpeed = 210,
     WeaponType = "Melee",
     AutoClick = false,
-    FreezeMobs = true,
-    HoverHeight = 5.0,
+    FreezeMobs = false,
+    HoverHeight = 2.5,
     ClickInterval = 0.045, -- Ổn định hơn để không nuốt đòn
     AutoHaki = true,
     LowHpRetreat = true
@@ -3936,18 +3950,21 @@ local function isBossAlive(bossName)
     local enemies = Workspace:FindFirstChild("Enemies")
     if not enemies then return false end
     local low = string.lower(bossName)
-    for _, m in ipairs(enemies:GetChildren()) do
-        local hum = m:FindFirstChildOfClass("Humanoid")
-        if hum and hum.Health > 0 and string.find(string.lower(m.Name), low, 1, true) then return true end
+    for _, m in ipairs(enemies:GetDescendants()) do
+        if m:IsA("Model") then
+            local hum = m:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 and string.find(string.lower(m.Name), low, 1, true) then return true end
+        end
     end
     return false
 end
 local function getServerBossesForSea(sea)
-    local alive = {}
+    -- Do not hide bosses just because their model has not streamed to the client yet.
+    local available = {}
     for _, b in ipairs(SeaBosses[sea] or SeaBosses[1]) do
-        if isBossAlive(b.Name) then table.insert(alive, b) end
+        table.insert(available, b)
     end
-    return alive
+    return available
 end
 local function syncMaterialForSea(sea)
     local mats = getMaterialsForSea(sea)
@@ -4060,7 +4077,7 @@ Scroll.Size = UDim2.new(1, -14, 1, -46)
 Scroll.Position = UDim2.new(0, 7, 0, 42)
 Scroll.BackgroundTransparency = 1
 Scroll.ScrollBarThickness = 3
-Scroll.CanvasSize = UDim2.new(0, 0, 0, 395)
+Scroll.CanvasSize = UDim2.new(0, 0, 0, 455)
 Scroll.Parent = MainFrame
 
 local ListLayout = Instance.new("UIListLayout")
@@ -4265,6 +4282,12 @@ end
 applySeaSelection(CurrentSea)
 MatDropdownBtn.MouseButton1Click:Connect(function() BossPopup.Visible = false; rebuildMaterialPopup(); MatPopup.Visible = not MatPopup.Visible end)
 BossDropdownBtn.MouseButton1Click:Connect(function() MatPopup.Visible = false; rebuildBossPopup(); BossPopup.Visible = not BossPopup.Visible end)
+task.spawn(function()
+    while ScreenGui and ScreenGui.Parent do
+        if Config.FarmBoss and BossPopup.Visible then rebuildBossPopup() end
+        task.wait(4)
+    end
+end)
 
 local WeapRow = Instance.new("Frame")
 WeapRow.LayoutOrder = 4
@@ -4565,7 +4588,8 @@ mainConn = RunService.Heartbeat:Connect(function(dt)
         lockMobsAtAnchor(targetMob, activeFilter)
         local anchor = mobAnchors[targetMob] or (targetMob:FindFirstChild("HumanoidRootPart") and targetMob.HumanoidRootPart.Position)
         if anchor then
-            flyHorizontalTo(Vector3.new(anchor.X, anchor.Y + Config.HoverHeight, anchor.Z + 1.2), dt)
+            local meleeOffset = (Config.WeaponType == "Melee") and 2.4 or 4.0
+            flyHorizontalTo(Vector3.new(anchor.X, anchor.Y + math.max(1.8, Config.HoverHeight), anchor.Z + meleeOffset), dt)
         end
     end
 end)
@@ -4927,7 +4951,12 @@ local function applyPotatoLightingAndTerrain(enable)
 			Lighting.EnvironmentSpecularScale = 0
 			Lighting.EnvironmentDiffuseScale = 0
 			Lighting.FogEnd = 1e9
+            Lighting.Brightness = 1
 		end)
+        pcall(function()
+            local render = settings().Rendering
+            render.QualityLevel = Enum.QualityLevel.Level01
+        end)
 		for _, eff in ipairs(Lighting:GetChildren()) do
 			if eff:IsA("PostEffect") then
 				pcall(function() eff.Enabled = false end)
@@ -5130,9 +5159,12 @@ local function applyAntiLag(enable)
 				local obj = desc[i]
 				cleanEffectObject(obj)
 				cleanWorldDetails(obj)
-				if i % 350 == 0 then
-					task.wait()
-				end
+                if obj:IsA("BasePart") then
+                    pcall(function() obj.CastShadow = false; obj.Reflectance = 0 end)
+                elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+                    pcall(function() obj.Enabled = false end)
+                end
+				if i % 180 == 0 then task.wait() end
 			end
 		end)
 	else
@@ -5375,8 +5407,30 @@ end
 makeSwitchRow(1, "Anti Lag / Ultra Boost", "Potato graphics, phẳng nước, tắt bóng & lá cây", false, applyAntiLag)
 makeSwitchRow(2, "Remove Textures / Max Low", "Xoá texture/mesh map, giữ NPC & thuyền", false, applyRemoveTextures)
 
+local boostAllBtn = Instance.new("TextButton")
+boostAllBtn.Name = "BoostAllButton"
+boostAllBtn.LayoutOrder = 3
+boostAllBtn.Size = UDim2.new(1, -4, 0, 36)
+boostAllBtn.BackgroundColor3 = Color3.fromRGB(42, 155, 98)
+boostAllBtn.Text = "⚡ BẬT NHANH TẤT CẢ BOOST"
+boostAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+boostAllBtn.Font = Enum.Font.GothamBold
+boostAllBtn.TextSize = 12
+boostAllBtn.Parent = Scroll
+corner(boostAllBtn, 8)
+boostAllBtn.MouseButton1Click:Connect(function()
+    applyAntiLag(true)
+    applyRemoveTextures(true)
+    applyDisableEffect(true)
+    State.FixCrash = true
+    runCrashGuardPass()
+    setFpsCapSafe(60)
+    State.FpsUnlocker = false -- avoid repeatedly forcing an unstable high cap
+    boostAllBtn.Text = "✓ BOOST ĐÃ BẬT • FPS cap 60"
+end)
+
 local fpsRow = Instance.new("Frame")
-fpsRow.LayoutOrder = 3
+fpsRow.LayoutOrder = 4
 fpsRow.Size = UDim2.new(1, -4, 0, 52)
 fpsRow.BackgroundColor3 = Color3.fromRGB(22, 27, 38)
 fpsRow.Parent = Scroll
