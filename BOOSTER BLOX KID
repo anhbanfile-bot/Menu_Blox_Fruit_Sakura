@@ -1,451 +1,368 @@
---[[
-PHAM LONG | PERFORMANCE BOOST
-Blox Fruits - Client-side performance menu
-Dán vào executor Luau (ví dụ Delta). Chỉ tối ưu hiển thị phía client.
-Không chỉnh sửa cơ chế farm, hitbox, damage hay dữ liệu server.
-]]
-
+-- Sakura Fix Lag | F8 ẩn/hiện menu | chỉ chỉnh đồ hoạ ở máy bạn
 local Players = game:GetService("Players")
-local Lighting = game:GetService("Lighting")
+local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
 local Stats = game:GetService("Stats")
-local UserInputService = game:GetService("UserInputService")
-local Workspace = game:GetService("Workspace")
+local LP = Players.LocalPlayer
+local Terrain = workspace:FindFirstChildOfClass("Terrain")
 
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+local env = (getgenv and getgenv()) or _G
+if env.SakuraFixLagStop then env.SakuraFixLagStop() end
 
--- Dọn phiên cũ
-local old = playerGui:FindFirstChild("PhamLongPerformance")
-if old then old:Destroy() end
+local alive, locked = true, false
+local conns, on, saved = {}, {}, {}
+local function connect(signal, fn)
+	local c = signal:Connect(fn)
+	table.insert(conns, c)
+	return c
+end
 
-local saved = {
-    globalShadows = Lighting.GlobalShadows,
-    brightness = Lighting.Brightness,
-    effects = {},
-    terrain = {},
-    parts = {},
-    particles = {},
+---------------- ĐỔI & KHÔI PHỤC ----------------
+-- Mỗi chức năng nhớ giá trị gốc để tắt là trả lại như cũ
+local function set(key, obj, prop, value)
+	pcall(function()
+		local bucket = saved[key]
+		bucket[obj] = bucket[obj] or {}
+		if bucket[obj][prop] == nil then bucket[obj][prop] = { obj[prop] } end
+		obj[prop] = value
+	end)
+end
+
+local function restore(key)
+	for obj, props in pairs(saved[key] or {}) do
+		for prop, old in pairs(props) do
+			pcall(function() obj[prop] = old[1] end)
+		end
+	end
+	saved[key] = {}
+end
+
+local function isAny(obj, list)
+	for _, class in ipairs(list) do
+		if obj:IsA(class) then return true end
+	end
+	return false
+end
+
+local function otherCharacter(obj)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and p.Character and obj:IsDescendantOf(p.Character) then return true end
+	end
+	return false
+end
+
+-- Xử lý từng vật thể
+local handlers = {
+	fx = function(o)
+		if isAny(o, { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles" }) then
+			set("fx", o, "Enabled", false)
+		end
+	end,
+	skill = function(o)
+		local origin = workspace:FindFirstChild("_WorldOrigin")
+		if o:IsA("Explosion") then
+			set("skill", o, "Visible", false)
+		elseif origin and o:IsDescendantOf(origin) then
+			if o:IsA("BasePart") then
+				set("skill", o, "LocalTransparencyModifier", 1)
+			elseif isAny(o, { "PointLight", "SpotLight", "SurfaceLight", "Highlight" }) then
+				set("skill", o, "Enabled", false)
+			end
+		end
+	end,
+	plastic = function(o)
+		if o:IsA("BasePart") and o ~= Terrain then
+			set("plastic", o, "Material", Enum.Material.SmoothPlastic)
+			set("plastic", o, "Reflectance", 0)
+			set("plastic", o, "CastShadow", false)
+		end
+	end,
+	decal = function(o)
+		if o:IsA("Decal") then set("decal", o, "Transparency", 1) end
+	end,
+	mesh = function(o)
+		if o:IsA("MeshPart") then
+			set("mesh", o, "TextureID", "")
+		elseif o:IsA("SpecialMesh") then
+			set("mesh", o, "TextureId", "")
+		elseif o:IsA("SurfaceAppearance") then
+			set("mesh", o, "Parent", nil)
+		end
+	end,
+	players = function(o)
+		if (o:IsA("BasePart") or o:IsA("Decal")) and otherCharacter(o) then
+			set("players", o, "LocalTransparencyModifier", 1)
+		end
+	end,
 }
-local active = {
-    lowGraphics = false,
-    particles = false,
-    shadows = false,
-    textures = false,
-    water = false,
+
+-- Hàng đợi: mỗi khung hình chỉ xử lý tối đa 2ms để không bị khựng
+local queue, head = {}, 1
+local function push(key, obj)
+	queue[#queue + 1] = { key, obj }
+end
+
+local function scan(key)
+	for _, o in ipairs(workspace:GetDescendants()) do push(key, o) end
+end
+
+connect(workspace.DescendantAdded, function(o)
+	for key in pairs(handlers) do
+		if on[key] then push(key, o) end
+	end
+end)
+
+connect(RunService.Heartbeat, function()
+	local start = os.clock()
+	while head <= #queue and os.clock() - start < 0.002 do
+		local job = queue[head]
+		queue[head] = false
+		head = head + 1
+		if on[job[1]] then pcall(handlers[job[1]], job[2]) end
+	end
+	if head > #queue then queue, head = {}, 1 end
+end)
+
+---------------- DANH SÁCH CHỨC NĂNG ----------------
+local features = {
+	{ "fx", "Tắt hạt, vệt sáng, khói lửa" },
+	{ "skill", "Ẩn hiệu ứng chiêu (Venom...)" },
+	{ "light", "Tắt bóng, sương, hậu kỳ" },
+	{ "water", "Nước biển đơn giản" },
+	{ "plastic", "Đồ hoạ nhựa (nhẹ)" },
+	{ "decal", "Ẩn hình dán" },
+	{ "mesh", "Gỡ texture mô hình" },
+	{ "players", "Ẩn người chơi khác" },
+	{ "cap", "Giới hạn 30 FPS (treo máy mát)" },
+	{ "afk", "Tắt hình 3D (treo farm)" },
 }
-local connections = {}
-local destroyed = false
 
-local function remember(tbl, obj, prop)
-    if obj and obj.Parent then
-        tbl[obj] = tbl[obj] or {}
-        if tbl[obj][prop] == nil then
-            local ok, value = pcall(function() return obj[prop] end)
-            if ok then tbl[obj][prop] = value end
-        end
-    end
+local function apply(key, state)
+	on[key] = state
+	saved[key] = saved[key] or {}
+	if key == "afk" then
+		pcall(function() RunService:Set3dRenderingEnabled(not state) end)
+	elseif key == "cap" then
+		if setfpscap then setfpscap(state and 30 or 60) end
+	elseif not state then
+		restore(key)
+	elseif key == "light" then
+		set(key, Lighting, "GlobalShadows", false)
+		set(key, Lighting, "FogEnd", 1e9)
+		for _, o in ipairs(Lighting:GetDescendants()) do
+			if o:IsA("PostEffect") then set(key, o, "Enabled", false) end
+			if o:IsA("Atmosphere") then set(key, o, "Density", 0) end
+		end
+		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+	elseif key == "water" then
+		if Terrain then
+			for _, p in ipairs({ "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance" }) do
+				set(key, Terrain, p, 0)
+			end
+		end
+	else
+		scan(key)
+	end
 end
 
-local function setIf(obj, prop, value)
-    pcall(function() obj[prop] = value end)
+---------------- GIAO DIỆN ----------------
+local PINK = Color3.fromRGB(255, 105, 165)
+local DARK = Color3.fromRGB(28, 18, 30)
+local CARD = Color3.fromRGB(46, 30, 48)
+local WHITE = Color3.fromRGB(255, 240, 246)
+
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
 end
 
-local function restoreTable(tbl)
-    for obj, props in pairs(tbl) do
-        if obj and obj.Parent then
-            for prop, value in pairs(props) do
-                pcall(function() obj[prop] = value end)
-            end
-        end
-    end
-    table.clear(tbl)
+local function round(o, r)
+	new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o)
+	return o
 end
 
-local function setPostEffectsOff()
-    for _, obj in ipairs(Lighting:GetChildren()) do
-        if obj:IsA("PostEffect") then
-            remember(saved.effects, obj, "Enabled")
-            setIf(obj, "Enabled", false)
-        end
-    end
+local function text(class, props, parent)
+	props.Font = props.Font or Enum.Font.GothamBold
+	props.TextSize = props.TextSize or 13
+	props.TextColor3 = props.TextColor3 or WHITE
+	props.BorderSizePixel = 0
+	return round(new(class, props, parent))
 end
 
-local function optimizeParticles()
-    local classes = {
-        ParticleEmitter = true, Trail = true, Beam = true,
-        Fire = true, Smoke = true, Sparkles = true
-    }
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if classes[obj.ClassName] then
-            remember(saved.particles, obj, "Enabled")
-            setIf(obj, "Enabled", false)
-        end
-    end
+local gui = new("ScreenGui", { Name = "SakuraFixLag", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999 })
+local ok = pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+if not ok then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+local function panel(props)
+	props.BackgroundColor3 = DARK
+	props.BorderSizePixel = 0
+	props.Active = true
+	local f = round(new("Frame", props, gui), 12)
+	new("UIStroke", { Color = PINK, Thickness = 1.5 }, f)
+	return f
 end
 
-local function optimizeTextures()
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("BasePart") then
-            remember(saved.parts, obj, "Material")
-            remember(saved.parts, obj, "Reflectance")
-            setIf(obj, "Material", Enum.Material.SmoothPlastic)
-            setIf(obj, "Reflectance", 0)
-        elseif obj:IsA("Decal") or obj:IsA("Texture") then
-            remember(saved.parts, obj, "Transparency")
-            setIf(obj, "Transparency", 1)
-        end
-    end
+-- Giữ khung nằm trọn trong màn hình
+local function clamp(frame, x, y)
+	local screen, size = gui.AbsoluteSize, frame.AbsoluteSize
+	frame.Position = UDim2.fromOffset(
+		math.clamp(x, 4, math.max(4, screen.X - size.X - 4)),
+		math.clamp(y, 4, math.max(4, screen.Y - size.Y - 4)))
 end
 
-local function applyLowGraphics()
-    if active.lowGraphics then
-        pcall(function()
-            Lighting.GlobalShadows = false
-            Lighting.Brightness = 1
-            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-        end)
-        setPostEffectsOff()
-        optimizeParticles()
-        optimizeTextures()
-    else
-        pcall(function()
-            Lighting.GlobalShadows = saved.globalShadows
-            Lighting.Brightness = saved.brightness
-        end)
-        restoreTable(saved.effects)
-        restoreTable(saved.particles)
-        restoreTable(saved.parts)
-        pcall(function()
-            settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
-        end)
-    end
+local movable = {}
+local function draggable(frame, handle)
+	table.insert(movable, frame)
+	local dragging, from, origin
+	connect(handle.InputBegan, function(i)
+		if locked then return end
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging, from, origin = i, i.Position, frame.Position
+		end
+	end)
+	connect(UIS.InputChanged, function(i)
+		if not dragging or locked then return end
+		if i == dragging or i.UserInputType == Enum.UserInputType.MouseMovement then
+			local d = i.Position - from
+			clamp(frame, origin.X.Offset + d.X, origin.Y.Offset + d.Y)
+		end
+	end)
+	connect(UIS.InputEnded, function(i)
+		if i == dragging or i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = nil end
+	end)
 end
 
-local function applyParticles()
-    if active.particles then optimizeParticles() else restoreTable(saved.particles) end
+-- Thanh FPS + độ trễ
+local bar = panel({ Size = UDim2.fromOffset(200, 32), Position = UDim2.fromOffset(300, 10) })
+local info = text("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "FPS -- | Ping -- ms", RichText = true }, bar)
+draggable(bar, bar)
+
+-- Menu
+local menu = panel({ Size = UDim2.fromOffset(290, 390), Position = UDim2.fromOffset(60, 80) })
+local scale = new("UIScale", {}, menu)
+local title = text("TextLabel", { Size = UDim2.new(1, -12, 0, 34), Position = UDim2.fromOffset(6, 6), BackgroundColor3 = PINK, Text = "🌸 SAKURA FIX LAG", TextSize = 15, Active = true }, menu)
+draggable(menu, title)
+
+local list = new("ScrollingFrame", {
+	Size = UDim2.new(1, -12, 1, -132), Position = UDim2.fromOffset(6, 46), BackgroundTransparency = 1,
+	BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PINK,
+	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+}, menu)
+new("UIListLayout", { Padding = UDim.new(0, 5) }, list)
+
+-- Thông báo góc dưới bên phải
+local notices = new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12), Size = UDim2.fromOffset(230, 200), BackgroundTransparency = 1 }, gui)
+new("UIListLayout", { Padding = UDim.new(0, 5), VerticalAlignment = Enum.VerticalAlignment.Bottom, SortOrder = Enum.SortOrder.LayoutOrder }, notices)
+local order = 0
+local function notify(msg)
+	order = order + 1
+	local n = text("TextLabel", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = CARD, Text = msg, TextSize = 12, TextWrapped = true, LayoutOrder = order }, notices)
+	new("UIStroke", { Color = PINK, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, n)
+	task.delay(2.5, function() n:Destroy() end)
+	local all = {}
+	for _, c in ipairs(notices:GetChildren()) do
+		if c:IsA("TextLabel") then table.insert(all, c) end
+	end
+	if #all > 4 then
+		table.sort(all, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+		all[1]:Destroy()
+	end
 end
 
-local function applyShadows()
-    if active.shadows then
-        saved.globalShadows = Lighting.GlobalShadows
-        Lighting.GlobalShadows = false
-    else
-        Lighting.GlobalShadows = saved.globalShadows
-    end
+local toggles = {}
+for _, f in ipairs(features) do
+	local key, label = f[1], f[2]
+	local b = text("TextButton", { Size = UDim2.new(1, -6, 0, 32), BackgroundColor3 = CARD, Text = "  " .. label, TextXAlignment = Enum.TextXAlignment.Left, TextSize = 12, AutoButtonColor = false }, list)
+	local sw = round(new("Frame", { Size = UDim2.fromOffset(34, 18), Position = UDim2.new(1, -40, 0.5, -9), BorderSizePixel = 0, BackgroundColor3 = DARK }, b), 9)
+	local dot = round(new("Frame", { Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(2, 2), BorderSizePixel = 0, BackgroundColor3 = WHITE }, sw), 7)
+	toggles[key] = function(state, quiet)
+		if (on[key] or false) == state then return end
+		if key == "cap" and not setfpscap then
+			notify("Executor không hỗ trợ giới hạn FPS")
+			return
+		end
+		apply(key, state)
+		sw.BackgroundColor3 = state and PINK or DARK
+		dot.Position = UDim2.fromOffset(state and 18 or 2, 2)
+		if not quiet then notify((state and "✅ Đã bật: " or "❌ Đã tắt: ") .. label) end
+	end
+	connect(b.Activated, function() toggles[key](not on[key]) end)
 end
 
-local function applyTextures()
-    if active.textures then optimizeTextures() else restoreTable(saved.parts) end
+local function button(label, x, y, w, color)
+	return text("TextButton", { Text = label, Size = UDim2.new(w, -9, 0, 34), Position = UDim2.new(x, 6, 1, y), BackgroundColor3 = color, TextSize = 12 }, menu)
 end
 
-local function applyWater()
-    local terrain = Workspace:FindFirstChildOfClass("Terrain")
-    if not terrain then return end
-    if active.water then
-        remember(saved.terrain, terrain, "WaterWaveSize")
-        remember(saved.terrain, terrain, "WaterWaveSpeed")
-        remember(saved.terrain, terrain, "WaterReflectance")
-        remember(saved.terrain, terrain, "WaterTransparency")
-        setIf(terrain, "WaterWaveSize", 0)
-        setIf(terrain, "WaterWaveSpeed", 0)
-        setIf(terrain, "WaterReflectance", 0)
-        setIf(terrain, "WaterTransparency", 1)
-    else
-        restoreTable(saved.terrain)
-    end
-end
+local boss = button("⚔ Săn biển", 0, -80, 0.5, PINK)
+local off = button("Tắt tất cả", 0.5, -80, 0.5, CARD)
+local lock = button("🔓 Khoá vị trí", 0, -40, 0.5, CARD)
+local hide = button("Ẩn menu (F8)", 0.5, -40, 0.5, CARD)
 
--- UI
-local gui = Instance.new("ScreenGui")
-gui.Name = "PhamLongPerformance"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = playerGui
-
-local function corner(parent, radius)
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, radius or 10)
-    c.Parent = parent
-    return c
-end
-
-local function stroke(parent, color, thickness)
-    local s = Instance.new("UIStroke")
-    s.Color = color or Color3.fromRGB(80, 180, 255)
-    s.Thickness = thickness or 1
-    s.Transparency = 0.2
-    s.Parent = parent
-    return s
-end
-
-local function label(parent, text, size, color, font)
-    local l = Instance.new("TextLabel")
-    l.BackgroundTransparency = 1
-    l.Text = text
-    l.TextColor3 = color or Color3.fromRGB(235, 242, 255)
-    l.TextSize = size or 14
-    l.Font = font or Enum.Font.Gotham
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = parent
-    return l
-end
-
-local main = Instance.new("Frame")
-main.Name = "Main"
-main.Size = UDim2.fromOffset(340, 390)
-main.Position = UDim2.new(0.5, -170, 0.5, -195)
-main.BackgroundColor3 = Color3.fromRGB(13, 18, 31)
-main.BorderSizePixel = 0
-main.Parent = gui
-corner(main, 16)
-stroke(main, Color3.fromRGB(73, 166, 255), 1.4)
-
-local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 58)
-header.BackgroundColor3 = Color3.fromRGB(21, 33, 55)
-header.BorderSizePixel = 0
-header.Parent = main
-corner(header, 16)
-
-local title = label(header, "PHẠM LONG", 17, Color3.fromRGB(105, 197, 255), Enum.Font.GothamBold)
-title.Position = UDim2.fromOffset(16, 8)
-title.Size = UDim2.new(1, -70, 0, 22)
-local subtitle = label(header, "PERFORMANCE BOOST  •  BẢN 31", 10, Color3.fromRGB(177, 195, 220))
-subtitle.Position = UDim2.fromOffset(17, 32)
-subtitle.Size = UDim2.new(1, -70, 0, 16)
-
-local close = Instance.new("TextButton")
-close.Size = UDim2.fromOffset(32, 32)
-close.Position = UDim2.new(1, -44, 0, 13)
-close.BackgroundColor3 = Color3.fromRGB(180, 57, 75)
-close.Text = "×"
-close.TextSize = 22
-close.Font = Enum.Font.GothamBold
-close.TextColor3 = Color3.new(1,1,1)
-close.Parent = header
-corner(close, 9)
-
-local body = Instance.new("ScrollingFrame")
-body.Position = UDim2.fromOffset(12, 70)
-body.Size = UDim2.new(1, -24, 1, -82)
-body.BackgroundTransparency = 1
-body.BorderSizePixel = 0
-body.ScrollBarThickness = 3
-body.ScrollBarImageColor3 = Color3.fromRGB(75, 160, 240)
-body.CanvasSize = UDim2.new(0,0,0,0)
-body.Parent = main
-
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 8)
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Parent = body
-layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-    body.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
+connect(boss.Activated, function()
+	for _, key in ipairs({ "fx", "skill", "light", "water", "plastic" }) do toggles[key](true, true) end
+	notify("⚔ Đã bật chế độ săn biển")
+end)
+connect(off.Activated, function()
+	for _, f in ipairs(features) do toggles[f[1]](false, true) end
+	notify("Đã tắt tất cả chức năng")
+end)
+connect(lock.Activated, function()
+	locked = not locked
+	lock.Text = locked and "🔒 Đang khoá" or "🔓 Khoá vị trí"
+	lock.BackgroundColor3 = locked and PINK or CARD
+	notify(locked and "🔒 Đã khoá vị trí" or "🔓 Đã mở khoá")
 end)
 
-local function section(text)
-    local l = label(body, text, 11, Color3.fromRGB(104, 183, 255), Enum.Font.GothamBold)
-    l.Size = UDim2.new(1, -6, 0, 22)
+-- Nút tròn để mở lại khi không dùng được F8
+local float = text("TextButton", { Size = UDim2.fromOffset(42, 42), Position = UDim2.fromOffset(10, 150), BackgroundColor3 = PINK, Text = "🌸", TextSize = 20 }, gui)
+draggable(float, float)
+local pressedAt
+connect(float.InputBegan, function() pressedAt = float.Position end)
+
+local function toggleMenu()
+	menu.Visible = not menu.Visible
+end
+connect(float.Activated, function()
+	if float.Position == pressedAt or not pressedAt then toggleMenu() end -- kéo thì không mở
+end)
+connect(hide.Activated, toggleMenu)
+connect(UIS.InputBegan, function(i)
+	if i.KeyCode == Enum.KeyCode.F8 then toggleMenu() end
+end)
+
+-- Tự co menu cho màn hình nhỏ và giữ mọi khung trong màn hình
+local function fit()
+	scale.Scale = math.min(1, (gui.AbsoluteSize.Y - 20) / 390)
+	task.defer(function()
+		for _, f in ipairs(movable) do clamp(f, f.Position.X.Offset, f.Position.Y.Offset) end
+	end)
+end
+connect(gui:GetPropertyChangedSignal("AbsoluteSize"), fit)
+fit()
+
+local frames, last = 0, os.clock()
+connect(RunService.RenderStepped, function()
+	frames = frames + 1
+	local now = os.clock()
+	if now - last < 0.5 then return end
+	local fps = math.floor(frames / (now - last) + 0.5)
+	frames, last = 0, now
+	local got, ping = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+	local color = fps >= 45 and "#7CFF9B" or (fps >= 25 and "#FFD866" or "#FF6B6B")
+	info.Text = string.format('FPS <font color="%s">%d</font>  |  Ping %s ms', color, fps, got and math.floor(ping) or "--")
+end)
+
+env.SakuraFixLagStop = function()
+	if not alive then return end
+	alive = false
+	for _, f in ipairs(features) do
+		if on[f[1]] then apply(f[1], false) end
+	end
+	for _, c in ipairs(conns) do c:Disconnect() end
+	gui:Destroy()
 end
 
-local function makeButton(text, callback, accent)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -4, 0, 38)
-    b.BackgroundColor3 = accent or Color3.fromRGB(29, 42, 64)
-    b.Text = text
-    b.TextColor3 = Color3.fromRGB(235, 243, 255)
-    b.TextSize = 13
-    b.Font = Enum.Font.GothamSemibold
-    b.AutoButtonColor = true
-    b.Parent = body
-    corner(b, 9)
-    stroke(b, Color3.fromRGB(63, 100, 145), 1)
-    b.MouseButton1Click:Connect(callback)
-    return b
-end
-
-local function makeToggle(text, key, callback)
-    local enabled = false
-    local b = makeButton(text .. "  [TẮT]", function()
-        enabled = not enabled
-        b.Text = text .. (enabled and "  [BẬT]" or "  [TẮT]")
-        b.BackgroundColor3 = enabled and Color3.fromRGB(25, 105, 91) or Color3.fromRGB(29, 42, 64)
-        active[key] = enabled
-        callback()
-    end)
-    return b
-end
-
-section("TỐI ƯU NHANH")
-makeButton("⚡ BOOST SIÊU CẤP  —  BẬT/TẮT", function()
-    active.lowGraphics = not active.lowGraphics
-    active.particles = active.lowGraphics
-    active.shadows = active.lowGraphics
-    active.textures = active.lowGraphics
-    active.water = active.lowGraphics
-    applyLowGraphics()
-    applyWater()
-end, Color3.fromRGB(25, 91, 133))
-
-section("TÙY CHỈNH ĐỒ HỌA")
-makeToggle("Giảm đồ họa cực thấp", "lowGraphics", applyLowGraphics)
-makeToggle("Tắt hạt / khói / tia / ánh sáng", "particles", applyParticles)
-makeToggle("Tắt bóng đổ", "shadows", applyShadows)
-makeToggle("Giảm vật liệu & phản chiếu", "textures", applyTextures)
-makeToggle("Giảm sóng và phản chiếu nước", "water", applyWater)
-
-section("THEO DÕI HIỆU NĂNG")
-local showStats = true
-local showBtn = makeButton("Ẩn / hiện FPS + Ping nổi", function()
-    showStats = not showStats
-end)
-
-local overlay = Instance.new("Frame")
-overlay.Name = "FPSPing"
-overlay.Size = UDim2.fromOffset(154, 48)
-overlay.Position = UDim2.new(0, 14, 0.25, 0)
-overlay.BackgroundColor3 = Color3.fromRGB(10, 17, 29)
-overlay.BackgroundTransparency = 0.12
-overlay.BorderSizePixel = 0
-overlay.Parent = gui
-corner(overlay, 10)
-stroke(overlay, Color3.fromRGB(74, 175, 255), 1.2)
-
-local statsText = Instance.new("TextLabel")
-statsText.Size = UDim2.new(1, -12, 1, -6)
-statsText.Position = UDim2.fromOffset(8, 3)
-statsText.BackgroundTransparency = 1
-statsText.Text = "FPS: --  |  PING: --"
-statsText.TextColor3 = Color3.fromRGB(226, 242, 255)
-statsText.TextSize = 12
-statsText.Font = Enum.Font.GothamBold
-statsText.TextXAlignment = Enum.TextXAlignment.Left
-statsText.Parent = overlay
-
-local lockButton = Instance.new("TextButton")
-lockButton.Size = UDim2.fromOffset(24, 20)
-lockButton.Position = UDim2.new(1, -25, 0, -7)
-lockButton.BackgroundColor3 = Color3.fromRGB(35, 83, 123)
-lockButton.Text = "🔓"
-lockButton.TextSize = 11
-lockButton.Parent = overlay
-corner(lockButton, 6)
-
-local locked = false
-lockButton.MouseButton1Click:Connect(function()
-    locked = not locked
-    lockButton.Text = locked and "🔒" or "🔓"
-    lockButton.BackgroundColor3 = locked and Color3.fromRGB(130, 75, 55) or Color3.fromRGB(35, 83, 123)
-end)
-
--- Kéo bằng chuột hoặc cảm ứng; luôn kẹp trong vùng màn hình
-local dragging = false
-local dragStart, startPos
-overlay.InputBegan:Connect(function(input)
-    if locked then return end
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = input.Position
-        startPos = overlay.Position
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then dragging = false end
-        end)
-    end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if not dragging or locked then return end
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        local delta = input.Position - dragStart
-        local camera = Workspace.CurrentCamera
-        if not camera then return end
-        local viewport = camera.ViewportSize
-        local x = math.clamp(startPos.X.Offset + delta.X, 0, math.max(0, viewport.X - overlay.AbsoluteSize.X))
-        local y = math.clamp(startPos.Y.Offset + delta.Y, 0, math.max(0, viewport.Y - overlay.AbsoluteSize.Y))
-        overlay.Position = UDim2.fromOffset(x, y)
-    end
-end)
-
--- Cập nhật FPS và ping nhẹ, không tạo vòng lặp nặng
-local frames, elapsed = 0, 0
-local fps = 0
-local updateAccumulator = 0
-connections.stats = RunService.RenderStepped:Connect(function(dt)
-    frames += 1
-    elapsed += dt
-    updateAccumulator += dt
-    if elapsed >= 1 then
-        fps = math.floor(frames / elapsed + 0.5)
-        frames, elapsed = 0, 0
-    end
-    if updateAccumulator >= 0.5 then
-        updateAccumulator = 0
-        local ping = "--"
-        pcall(function()
-            local network = Stats.Network
-            local serverStats = network.ServerStatsItem
-            local item = serverStats:FindFirstChild("Data Ping")
-            if item then
-                ping = tostring(math.floor(item:GetValue() + 0.5)) .. " ms"
-            end
-        end)
-        statsText.Text = string.format("FPS: %d   |   PING: %s", fps, ping)
-    end
-    overlay.Visible = showStats
-end)
-
--- Khi game thêm hiệu ứng mới trong lúc đang bật tối ưu, xử lý theo lựa chọn
-connections.descendant = Workspace.DescendantAdded:Connect(function(obj)
-    if active.lowGraphics or active.particles then
-        task.defer(function()
-            if not obj or not obj.Parent then return end
-            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
-                or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
-                remember(saved.particles, obj, "Enabled")
-                setIf(obj, "Enabled", false)
-            end
-        end)
-    end
-    if active.lowGraphics or active.textures then
-        task.defer(function()
-            if obj and obj.Parent and obj:IsA("BasePart") then
-                remember(saved.parts, obj, "Material")
-                remember(saved.parts, obj, "Reflectance")
-                setIf(obj, "Material", Enum.Material.SmoothPlastic)
-                setIf(obj, "Reflectance", 0)
-            end
-        end)
-    end
-end)
-
--- Nút đóng dọn kết nối và khôi phục thiết lập
-local function cleanup()
-    if destroyed then return end
-    destroyed = true
-    for _, connection in pairs(connections) do
-        pcall(function() connection:Disconnect() end)
-    end
-    pcall(function()
-        Lighting.GlobalShadows = saved.globalShadows
-        Lighting.Brightness = saved.brightness
-    end)
-    restoreTable(saved.effects)
-    restoreTable(saved.terrain)
-    restoreTable(saved.parts)
-    restoreTable(saved.particles)
-    gui:Destroy()
-end
-
-close.MouseButton1Click:Connect(cleanup)
-
--- Nút thu gọn/mở menu bằng phím RightControl
-local UserInputServiceConnection = UserInputService.InputBegan:Connect(function(input, processed)
-    if processed then return end
-    if input.KeyCode == Enum.KeyCode.RightControl then
-        main.Visible = not main.Visible
-    end
-end)
-table.insert(connections, UserInputServiceConnection)
-
-print("PHẠM LONG PERFORMANCE BOOST đã bật. RightControl: ẩn/hiện menu.")
+notify("🌸 Sakura Fix Lag đã sẵn sàng")
