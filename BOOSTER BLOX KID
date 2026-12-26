@@ -1,0 +1,451 @@
+--[[
+PHAM LONG | PERFORMANCE BOOST
+Blox Fruits - Client-side performance menu
+Dán vào executor Luau (ví dụ Delta). Chỉ tối ưu hiển thị phía client.
+Không chỉnh sửa cơ chế farm, hitbox, damage hay dữ liệu server.
+]]
+
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Dọn phiên cũ
+local old = playerGui:FindFirstChild("PhamLongPerformance")
+if old then old:Destroy() end
+
+local saved = {
+    globalShadows = Lighting.GlobalShadows,
+    brightness = Lighting.Brightness,
+    effects = {},
+    terrain = {},
+    parts = {},
+    particles = {},
+}
+local active = {
+    lowGraphics = false,
+    particles = false,
+    shadows = false,
+    textures = false,
+    water = false,
+}
+local connections = {}
+local destroyed = false
+
+local function remember(tbl, obj, prop)
+    if obj and obj.Parent then
+        tbl[obj] = tbl[obj] or {}
+        if tbl[obj][prop] == nil then
+            local ok, value = pcall(function() return obj[prop] end)
+            if ok then tbl[obj][prop] = value end
+        end
+    end
+end
+
+local function setIf(obj, prop, value)
+    pcall(function() obj[prop] = value end)
+end
+
+local function restoreTable(tbl)
+    for obj, props in pairs(tbl) do
+        if obj and obj.Parent then
+            for prop, value in pairs(props) do
+                pcall(function() obj[prop] = value end)
+            end
+        end
+    end
+    table.clear(tbl)
+end
+
+local function setPostEffectsOff()
+    for _, obj in ipairs(Lighting:GetChildren()) do
+        if obj:IsA("PostEffect") then
+            remember(saved.effects, obj, "Enabled")
+            setIf(obj, "Enabled", false)
+        end
+    end
+end
+
+local function optimizeParticles()
+    local classes = {
+        ParticleEmitter = true, Trail = true, Beam = true,
+        Fire = true, Smoke = true, Sparkles = true
+    }
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if classes[obj.ClassName] then
+            remember(saved.particles, obj, "Enabled")
+            setIf(obj, "Enabled", false)
+        end
+    end
+end
+
+local function optimizeTextures()
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            remember(saved.parts, obj, "Material")
+            remember(saved.parts, obj, "Reflectance")
+            setIf(obj, "Material", Enum.Material.SmoothPlastic)
+            setIf(obj, "Reflectance", 0)
+        elseif obj:IsA("Decal") or obj:IsA("Texture") then
+            remember(saved.parts, obj, "Transparency")
+            setIf(obj, "Transparency", 1)
+        end
+    end
+end
+
+local function applyLowGraphics()
+    if active.lowGraphics then
+        pcall(function()
+            Lighting.GlobalShadows = false
+            Lighting.Brightness = 1
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+        end)
+        setPostEffectsOff()
+        optimizeParticles()
+        optimizeTextures()
+    else
+        pcall(function()
+            Lighting.GlobalShadows = saved.globalShadows
+            Lighting.Brightness = saved.brightness
+        end)
+        restoreTable(saved.effects)
+        restoreTable(saved.particles)
+        restoreTable(saved.parts)
+        pcall(function()
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
+        end)
+    end
+end
+
+local function applyParticles()
+    if active.particles then optimizeParticles() else restoreTable(saved.particles) end
+end
+
+local function applyShadows()
+    if active.shadows then
+        saved.globalShadows = Lighting.GlobalShadows
+        Lighting.GlobalShadows = false
+    else
+        Lighting.GlobalShadows = saved.globalShadows
+    end
+end
+
+local function applyTextures()
+    if active.textures then optimizeTextures() else restoreTable(saved.parts) end
+end
+
+local function applyWater()
+    local terrain = Workspace:FindFirstChildOfClass("Terrain")
+    if not terrain then return end
+    if active.water then
+        remember(saved.terrain, terrain, "WaterWaveSize")
+        remember(saved.terrain, terrain, "WaterWaveSpeed")
+        remember(saved.terrain, terrain, "WaterReflectance")
+        remember(saved.terrain, terrain, "WaterTransparency")
+        setIf(terrain, "WaterWaveSize", 0)
+        setIf(terrain, "WaterWaveSpeed", 0)
+        setIf(terrain, "WaterReflectance", 0)
+        setIf(terrain, "WaterTransparency", 1)
+    else
+        restoreTable(saved.terrain)
+    end
+end
+
+-- UI
+local gui = Instance.new("ScreenGui")
+gui.Name = "PhamLongPerformance"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+local function corner(parent, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 10)
+    c.Parent = parent
+    return c
+end
+
+local function stroke(parent, color, thickness)
+    local s = Instance.new("UIStroke")
+    s.Color = color or Color3.fromRGB(80, 180, 255)
+    s.Thickness = thickness or 1
+    s.Transparency = 0.2
+    s.Parent = parent
+    return s
+end
+
+local function label(parent, text, size, color, font)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = color or Color3.fromRGB(235, 242, 255)
+    l.TextSize = size or 14
+    l.Font = font or Enum.Font.Gotham
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = parent
+    return l
+end
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.fromOffset(340, 390)
+main.Position = UDim2.new(0.5, -170, 0.5, -195)
+main.BackgroundColor3 = Color3.fromRGB(13, 18, 31)
+main.BorderSizePixel = 0
+main.Parent = gui
+corner(main, 16)
+stroke(main, Color3.fromRGB(73, 166, 255), 1.4)
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 58)
+header.BackgroundColor3 = Color3.fromRGB(21, 33, 55)
+header.BorderSizePixel = 0
+header.Parent = main
+corner(header, 16)
+
+local title = label(header, "PHẠM LONG", 17, Color3.fromRGB(105, 197, 255), Enum.Font.GothamBold)
+title.Position = UDim2.fromOffset(16, 8)
+title.Size = UDim2.new(1, -70, 0, 22)
+local subtitle = label(header, "PERFORMANCE BOOST  •  BẢN 31", 10, Color3.fromRGB(177, 195, 220))
+subtitle.Position = UDim2.fromOffset(17, 32)
+subtitle.Size = UDim2.new(1, -70, 0, 16)
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(32, 32)
+close.Position = UDim2.new(1, -44, 0, 13)
+close.BackgroundColor3 = Color3.fromRGB(180, 57, 75)
+close.Text = "×"
+close.TextSize = 22
+close.Font = Enum.Font.GothamBold
+close.TextColor3 = Color3.new(1,1,1)
+close.Parent = header
+corner(close, 9)
+
+local body = Instance.new("ScrollingFrame")
+body.Position = UDim2.fromOffset(12, 70)
+body.Size = UDim2.new(1, -24, 1, -82)
+body.BackgroundTransparency = 1
+body.BorderSizePixel = 0
+body.ScrollBarThickness = 3
+body.ScrollBarImageColor3 = Color3.fromRGB(75, 160, 240)
+body.CanvasSize = UDim2.new(0,0,0,0)
+body.Parent = main
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 8)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = body
+layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    body.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
+end)
+
+local function section(text)
+    local l = label(body, text, 11, Color3.fromRGB(104, 183, 255), Enum.Font.GothamBold)
+    l.Size = UDim2.new(1, -6, 0, 22)
+end
+
+local function makeButton(text, callback, accent)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -4, 0, 38)
+    b.BackgroundColor3 = accent or Color3.fromRGB(29, 42, 64)
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(235, 243, 255)
+    b.TextSize = 13
+    b.Font = Enum.Font.GothamSemibold
+    b.AutoButtonColor = true
+    b.Parent = body
+    corner(b, 9)
+    stroke(b, Color3.fromRGB(63, 100, 145), 1)
+    b.MouseButton1Click:Connect(callback)
+    return b
+end
+
+local function makeToggle(text, key, callback)
+    local enabled = false
+    local b = makeButton(text .. "  [TẮT]", function()
+        enabled = not enabled
+        b.Text = text .. (enabled and "  [BẬT]" or "  [TẮT]")
+        b.BackgroundColor3 = enabled and Color3.fromRGB(25, 105, 91) or Color3.fromRGB(29, 42, 64)
+        active[key] = enabled
+        callback()
+    end)
+    return b
+end
+
+section("TỐI ƯU NHANH")
+makeButton("⚡ BOOST SIÊU CẤP  —  BẬT/TẮT", function()
+    active.lowGraphics = not active.lowGraphics
+    active.particles = active.lowGraphics
+    active.shadows = active.lowGraphics
+    active.textures = active.lowGraphics
+    active.water = active.lowGraphics
+    applyLowGraphics()
+    applyWater()
+end, Color3.fromRGB(25, 91, 133))
+
+section("TÙY CHỈNH ĐỒ HỌA")
+makeToggle("Giảm đồ họa cực thấp", "lowGraphics", applyLowGraphics)
+makeToggle("Tắt hạt / khói / tia / ánh sáng", "particles", applyParticles)
+makeToggle("Tắt bóng đổ", "shadows", applyShadows)
+makeToggle("Giảm vật liệu & phản chiếu", "textures", applyTextures)
+makeToggle("Giảm sóng và phản chiếu nước", "water", applyWater)
+
+section("THEO DÕI HIỆU NĂNG")
+local showStats = true
+local showBtn = makeButton("Ẩn / hiện FPS + Ping nổi", function()
+    showStats = not showStats
+end)
+
+local overlay = Instance.new("Frame")
+overlay.Name = "FPSPing"
+overlay.Size = UDim2.fromOffset(154, 48)
+overlay.Position = UDim2.new(0, 14, 0.25, 0)
+overlay.BackgroundColor3 = Color3.fromRGB(10, 17, 29)
+overlay.BackgroundTransparency = 0.12
+overlay.BorderSizePixel = 0
+overlay.Parent = gui
+corner(overlay, 10)
+stroke(overlay, Color3.fromRGB(74, 175, 255), 1.2)
+
+local statsText = Instance.new("TextLabel")
+statsText.Size = UDim2.new(1, -12, 1, -6)
+statsText.Position = UDim2.fromOffset(8, 3)
+statsText.BackgroundTransparency = 1
+statsText.Text = "FPS: --  |  PING: --"
+statsText.TextColor3 = Color3.fromRGB(226, 242, 255)
+statsText.TextSize = 12
+statsText.Font = Enum.Font.GothamBold
+statsText.TextXAlignment = Enum.TextXAlignment.Left
+statsText.Parent = overlay
+
+local lockButton = Instance.new("TextButton")
+lockButton.Size = UDim2.fromOffset(24, 20)
+lockButton.Position = UDim2.new(1, -25, 0, -7)
+lockButton.BackgroundColor3 = Color3.fromRGB(35, 83, 123)
+lockButton.Text = "🔓"
+lockButton.TextSize = 11
+lockButton.Parent = overlay
+corner(lockButton, 6)
+
+local locked = false
+lockButton.MouseButton1Click:Connect(function()
+    locked = not locked
+    lockButton.Text = locked and "🔒" or "🔓"
+    lockButton.BackgroundColor3 = locked and Color3.fromRGB(130, 75, 55) or Color3.fromRGB(35, 83, 123)
+end)
+
+-- Kéo bằng chuột hoặc cảm ứng; luôn kẹp trong vùng màn hình
+local dragging = false
+local dragStart, startPos
+overlay.InputBegan:Connect(function(input)
+    if locked then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = overlay.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if not dragging or locked then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        local delta = input.Position - dragStart
+        local camera = Workspace.CurrentCamera
+        if not camera then return end
+        local viewport = camera.ViewportSize
+        local x = math.clamp(startPos.X.Offset + delta.X, 0, math.max(0, viewport.X - overlay.AbsoluteSize.X))
+        local y = math.clamp(startPos.Y.Offset + delta.Y, 0, math.max(0, viewport.Y - overlay.AbsoluteSize.Y))
+        overlay.Position = UDim2.fromOffset(x, y)
+    end
+end)
+
+-- Cập nhật FPS và ping nhẹ, không tạo vòng lặp nặng
+local frames, elapsed = 0, 0
+local fps = 0
+local updateAccumulator = 0
+connections.stats = RunService.RenderStepped:Connect(function(dt)
+    frames += 1
+    elapsed += dt
+    updateAccumulator += dt
+    if elapsed >= 1 then
+        fps = math.floor(frames / elapsed + 0.5)
+        frames, elapsed = 0, 0
+    end
+    if updateAccumulator >= 0.5 then
+        updateAccumulator = 0
+        local ping = "--"
+        pcall(function()
+            local network = Stats.Network
+            local serverStats = network.ServerStatsItem
+            local item = serverStats:FindFirstChild("Data Ping")
+            if item then
+                ping = tostring(math.floor(item:GetValue() + 0.5)) .. " ms"
+            end
+        end)
+        statsText.Text = string.format("FPS: %d   |   PING: %s", fps, ping)
+    end
+    overlay.Visible = showStats
+end)
+
+-- Khi game thêm hiệu ứng mới trong lúc đang bật tối ưu, xử lý theo lựa chọn
+connections.descendant = Workspace.DescendantAdded:Connect(function(obj)
+    if active.lowGraphics or active.particles then
+        task.defer(function()
+            if not obj or not obj.Parent then return end
+            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+                or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+                remember(saved.particles, obj, "Enabled")
+                setIf(obj, "Enabled", false)
+            end
+        end)
+    end
+    if active.lowGraphics or active.textures then
+        task.defer(function()
+            if obj and obj.Parent and obj:IsA("BasePart") then
+                remember(saved.parts, obj, "Material")
+                remember(saved.parts, obj, "Reflectance")
+                setIf(obj, "Material", Enum.Material.SmoothPlastic)
+                setIf(obj, "Reflectance", 0)
+            end
+        end)
+    end
+end)
+
+-- Nút đóng dọn kết nối và khôi phục thiết lập
+local function cleanup()
+    if destroyed then return end
+    destroyed = true
+    for _, connection in pairs(connections) do
+        pcall(function() connection:Disconnect() end)
+    end
+    pcall(function()
+        Lighting.GlobalShadows = saved.globalShadows
+        Lighting.Brightness = saved.brightness
+    end)
+    restoreTable(saved.effects)
+    restoreTable(saved.terrain)
+    restoreTable(saved.parts)
+    restoreTable(saved.particles)
+    gui:Destroy()
+end
+
+close.MouseButton1Click:Connect(cleanup)
+
+-- Nút thu gọn/mở menu bằng phím RightControl
+local UserInputServiceConnection = UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Enum.KeyCode.RightControl then
+        main.Visible = not main.Visible
+    end
+end)
+table.insert(connections, UserInputServiceConnection)
+
+print("PHẠM LONG PERFORMANCE BOOST đã bật. RightControl: ẩn/hiện menu.")
