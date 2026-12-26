@@ -112,12 +112,7 @@ end
 connect(workspace.DescendantAdded, function(o)
 	for key in pairs(handlers) do
 		if on[key] then
-			-- hiệu ứng chiêu xử lý ngay, phần còn lại xếp hàng
-			if key == "fx" or key == "skill" then
-				pcall(handlers[key], o)
-			else
-				push(key, o)
-			end
+			push(key, o)
 		end
 	end
 end)
@@ -234,6 +229,7 @@ local function clamp(frame, x, y)
 		math.clamp(y, 4, math.max(4, screen.Y - size.Y - 4)))
 end
 
+local save = function() end -- gán ở cuối file
 local movable = {}
 local function draggable(frame, handle)
 	table.insert(movable, frame)
@@ -252,7 +248,10 @@ local function draggable(frame, handle)
 		end
 	end)
 	connect(UIS.InputEnded, function(i)
-		if i == dragging or i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = nil end
+		if dragging and (i == dragging or i.UserInputType == Enum.UserInputType.MouseButton1) then
+			dragging = nil
+			save()
+		end
 	end)
 end
 
@@ -309,6 +308,7 @@ for _, f in ipairs(features) do
 		sw.BackgroundColor3 = state and PINK or DARK
 		dot.Position = UDim2.fromOffset(state and 18 or 2, 2)
 		if not quiet then notify((state and "✅ Đã bật: " or "❌ Đã tắt: ") .. label) end
+		save()
 	end
 	connect(b.Activated, function() toggles[key](not on[key]) end)
 end
@@ -330,10 +330,14 @@ connect(off.Activated, function()
 	for _, f in ipairs(features) do toggles[f[1]](false, true) end
 	notify("Đã tắt tất cả chức năng")
 end)
-connect(lock.Activated, function()
-	locked = not locked
+local function setLock(state)
+	locked = state
 	lock.Text = locked and "🔒 Đang khoá" or "🔓 Khoá vị trí"
 	lock.BackgroundColor3 = locked and PINK or CARD
+end
+connect(lock.Activated, function()
+	setLock(not locked)
+	save()
 	notify(locked and "🔒 Đã khoá vị trí" or "🔓 Đã mở khoá")
 end)
 
@@ -386,4 +390,40 @@ env.SakuraFixLagStop = function()
 	gui:Destroy()
 end
 
-notify("🌸 Sakura Fix Lag đã sẵn sàng")
+---------------- LƯU CẤU HÌNH ----------------
+local FILE = "SakuraFixLag.json"
+local Http = game:GetService("HttpService")
+local frames_ = { bar = bar, menu = menu, float = float }
+local canSave = writefile and readfile and isfile
+local loading = true
+
+save = function()
+	if loading or not canSave then return end
+	local data = { locked = locked, on = {}, pos = {} }
+	for _, f in ipairs(features) do
+		-- không lưu "Tắt hình 3D" để mở game không bị mất hình
+		if f[1] ~= "afk" then data.on[f[1]] = on[f[1]] or false end
+	end
+	for name, f in pairs(frames_) do
+		data.pos[name] = { f.Position.X.Offset, f.Position.Y.Offset }
+	end
+	pcall(function() writefile(FILE, Http:JSONEncode(data)) end)
+end
+
+if canSave then
+	pcall(function()
+		if not isfile(FILE) then return end
+		local data = Http:JSONDecode(readfile(FILE))
+		for name, p in pairs(data.pos or {}) do
+			if frames_[name] then frames_[name].Position = UDim2.fromOffset(p[1], p[2]) end
+		end
+		for key, state in pairs(data.on or {}) do
+			if state and toggles[key] then toggles[key](true, true) end
+		end
+		setLock(data.locked == true)
+	end)
+	fit()
+end
+loading = false
+
+notify(canSave and "🌸 Sẵn sàng, cấu hình được tự lưu" or "⚠ Executor không hỗ trợ lưu cấu hình")
