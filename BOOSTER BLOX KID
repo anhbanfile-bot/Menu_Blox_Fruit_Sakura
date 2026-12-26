@@ -57,6 +57,8 @@ local handlers = {
 	fx = function(o)
 		if isAny(o, { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles" }) then
 			set("fx", o, "Enabled", false)
+			-- chiêu dùng :Emit() vẫn bắn hạt khi Enabled=false, nên cho hạt sống 0 giây
+			if o:IsA("ParticleEmitter") then set("fx", o, "Lifetime", NumberRange.new(0)) end
 		end
 	end,
 	skill = function(o)
@@ -109,7 +111,26 @@ end
 
 connect(workspace.DescendantAdded, function(o)
 	for key in pairs(handlers) do
-		if on[key] then push(key, o) end
+		if on[key] then
+			-- hiệu ứng chiêu xử lý ngay, phần còn lại xếp hàng
+			if key == "fx" or key == "skill" then
+				pcall(handlers[key], o)
+			else
+				push(key, o)
+			end
+		end
+	end
+end)
+
+-- Dọn hiệu ứng đã biến mất để spam chiêu lâu không bị nặng dần
+task.spawn(function()
+	while alive do
+		task.wait(5)
+		for _, key in ipairs({ "fx", "skill" }) do
+			for obj in pairs(saved[key] or {}) do
+				if obj.Parent == nil then saved[key][obj] = nil end
+			end
+		end
 	end
 end)
 
